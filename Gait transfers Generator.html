@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>WB Transfers + Gait Pattern Randomizer (TTWB / PWB / NWB)</title>
+  <style>
+    :root { color-scheme: light; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; margin:0; padding:24px; background:#f7f7fb; }
+    .wrap { max-width: 980px; margin: 0 auto; }
+    .card { background:#fff; border:1px solid #e6e6ef; border-radius:14px; padding:18px; box-shadow: 0 1px 8px rgba(0,0,0,0.04); }
+    h1 { margin:0 0 8px; font-size:1.35rem; }
+    .meta { color:#374151; line-height:1.45; margin: 8px 0; }
+    .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-top:14px; }
+    button { border:0; border-radius:12px; padding:12px 14px; cursor:pointer; font-weight:650; color:#fff; }
+    #btnNew { background:#2b5cff; }
+    #btnReveal { background:#0b6b2f; }
+    #btnCopy { background:#111827; }
+    select, input[type="checkbox"] { font-size: 1rem; }
+    .controls { display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-top: 10px; }
+    .control { background:#f3f4f6; border:1px solid #e5e7eb; border-radius:12px; padding:10px 12px; }
+    .task { margin-top:14px; padding:14px; border-radius:12px; background:#f3f4f6; border:1px solid #e5e7eb; }
+    .task h2 { margin:0 0 8px; font-size: 1.1rem; }
+    ul { margin: 10px 0 0 20px; }
+    .pill { display:inline-block; padding:3px 10px; border-radius:999px; background:#e0ecff; color:#1f3b9b; font-size:0.82rem; font-weight:650; }
+    .rationaleBox { margin-top:12px; padding:12px; border-radius:12px; background:#fff; border:1px solid #e5e7eb; display:none; }
+    .rationaleBox h3 { margin:0 0 8px; font-size: 1.0rem; }
+    .small { color:#4b5563; font-size:0.9rem; }
+    .note { color:#6b7280; font-size:0.86rem; margin-top:8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>WB Transfers + Gait Pattern Randomizer</h1>
+      <p class="meta">
+        Generates a <span class="pill">Transfer</span> or <span class="pill">Gait</span> skill tied to WB status
+        (TTWB / PWB / NWB) and gait pattern parameters (2-pt, 3-pt, 4-pt, step-to, step-through, plus device drills).
+        Use <strong>Reveal Rationale</strong> to check your clinical reasoning.
+      </p>
+
+      <div class="controls">
+        <div class="control">
+          <label><strong>Mode:</strong>
+            <select id="modeSel">
+              <option value="either">Either (Transfer or Gait)</option>
+              <option value="transfer">Transfers only</option>
+              <option value="gait">Gait only</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="control">
+          <label><strong>WB status:</strong>
+            <select id="wbSel">
+              <option value="any">Any</option>
+              <option value="TTWB">TTWB</option>
+              <option value="PWB">PWB</option>
+              <option value="NWB">NWB</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="control">
+          <label><strong>Include stairs/curbs:</strong>
+            <input type="checkbox" id="stairsChk" checked />
+          </label>
+        </div>
+
+        <div class="control">
+          <label><strong>Include sit↔stand practice:</strong>
+            <input type="checkbox" id="stsChk" checked />
+          </label>
+        </div>
+      </div>
+
+      <div class="row">
+        <button id="btnNew">New Task</button>
+        <button id="btnReveal">Reveal Rationale</button>
+        <button id="btnCopy">Copy</button>
+        <span class="small" id="counter"></span>
+      </div>
+
+      <div class="task" aria-live="polite">
+        <h2 id="taskTitle">Click “New Task” to begin.</h2>
+        <div id="taskText" class="meta"></div>
+        <ul id="taskPrompts"></ul>
+
+        <div id="rationalePanel" class="rationaleBox">
+          <h3>Rationale & Meaning (Answer Key)</h3>
+          <div id="rationaleText"></div>
+          <div class="note">This is a reasoning check: link WB status + biomechanics + safety + device choice.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* ---------- helpers ---------- */
+const universalPrompts = [
+  "Perform the task safely (guarding, gait belt when indicated, stable surfaces, clear environment).",
+  "State the WB restriction out loud (TTWB / PWB / NWB) and how you will monitor compliance.",
+  "Explain to your partner why this method/pattern is appropriate AND what finding would make you change the plan.",
+  "Identify 2 safety risks (falls, knee buckling, dizziness, device misfit, line/tube management) and how you mitigate them.",
+  "State how you would document the outcome (assist level, device, WB adherence, distance/quality)."
+];
+
+function escapeHTML(s){
+  return String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#039;");
+}
+
+function sec(title, items){
+  return `<p><strong>${escapeHTML(title)}</strong></p><ul>${items.map(x=>`<li>${escapeHTML(x)}</li>`).join("")}</ul>`;
+}
+
+function buildRationaleHTML(r){
+  return [
+    sec("Purpose / Why this is used", r.why),
+    sec("Clinical meaning / Key interpretation", r.meaning),
+    sec("What counts as unsafe or incorrect", r.unsafe),
+    sec("Common next steps / Progressions", r.nextSteps)
+  ].join("");
+}
+
+function pick(arr){ return arr[Math.floor(Math.random()*arr.length)]; }
+
+/* ---------- foundational knowledge snippets ---------- */
+const wbDefinitions = {
+  TTWB: "TTWB: toe-touch WB—foot may contact the ground for balance, but minimal loading through the limb.",
+  PWB:  "PWB: partial WB—some load allowed, but below full WB (often expressed as %BW or a max-lb limit).",
+  NWB:  "NWB: non-WB—no weight through the involved limb (no ground contact for support)."
+};
+
+const monitoringIdeas = {
+  TTWB: ["Use 'egg-shell' cue (contact only).", "Keep COM shifted to uninvolved side.", "Short step length; avoid step-through that loads involved limb."],
+  PWB:  ["Use a scale training drill if available; otherwise use 'light/medium' cue.", "Watch for trunk lean that increases load.", "Use device that unloads (walker/crutches) and slower cadence."],
+  NWB:  ["Keep involved limb off floor; verify no 'tap for push-off'.", "Hop-to with device only if safe and strong enough; otherwise consider wheelchair/alternative mobility.", "Avoid turning pivots on uninvolved limb without control."]
+};
+
+/* ---------- TASK BANK ---------- */
+/**
+ * Task:
+ * {
+ *   id, type: "transfer" | "gait",
+ *   wb: "TTWB"|"PWB"|"NWB",
+ *   title, text, prompts[],
+ *   rationale:{ why[], meaning[], unsafe[], nextSteps[] }
+ * }
+ */
+const tasks = [
+  /* ========================= TRANSFERS (WB-specific) ========================= */
+  {
+    id:"T1", type:"transfer", wb:"TTWB",
+    title:"Stand-Pivot Transfer with TTWB (Walker)",
+    text:"Perform a simulated stand-pivot transfer bed→chair with the involved limb TTWB using a walker. Use small steps; avoid loading the involved limb beyond TTWB.",
+    prompts:[
+      "Demonstrate a pre-transfer rehearsal: weight shift + mini-step with TTWB limb.",
+      "State where you will guard and what you will control with the gait belt."
+    ],
+    rationale:{
+      why:[
+        "Stand-pivot is functional and appropriate when the patient can stand with support and maintain TTWB while rotating via small steps.",
+        "A walker can reduce limb loading demands and improve stability vs less supportive devices."
+      ],
+      meaning:[
+        "Success indicates adequate UE support, balance, and motor control to respect TTWB during a dynamic task.",
+        "Breakdowns often occur during pivot/turning when COM shifts quickly and the involved limb is unintentionally loaded."
+      ],
+      unsafe:[
+        "Involved limb accepts visible load (knee flexing under load, pushing off, prolonged stance).",
+        "Pivoting/twisting on the involved limb, or uncontrolled descent into chair."
+      ],
+      nextSteps:[
+        "If TTWB cannot be maintained: switch to squat-pivot or sliding-board (if permitted) or increase assistance.",
+        "Progress by reducing assistance and improving sequencing before adding dual-task or obstacles."
+      ]
+    }
+  },
+  {
+    id:"T2", type:"transfer", wb:"PWB",
+    title:"Squat-Pivot Transfer with PWB (Surface Height Matched)",
+    text:"Perform a simulated squat-pivot wheelchair→mat with PWB on involved limb. Emphasize partial rise, controlled hip clearance, and controlled descent.",
+    prompts:[
+      "Explain why squat-pivot may be safer than full stand-pivot in some PWB cases.",
+      "Demonstrate how you set surface height and angle to reduce load demand."
+    ],
+    rationale:{
+      why:[
+        "Squat-pivot reduces the duration of full standing and can be preferable if standing balance or endurance is limited while PWB is required.",
+        "It allows controlled weight sharing through UE and uninvolved LE while still respecting partial loading on the involved side."
+      ],
+      meaning:[
+        "Quality reflects eccentric control and trunk stability; poor control may signal need for more assistance or a different transfer method.",
+        "PWB violations may occur when the patient leans onto the involved limb to generate momentum."
+      ],
+      unsafe:[
+        "Patient uses involved limb as the primary push-off limb, exceeding PWB.",
+        "Shearing/dragging hips across surface or uncontrolled 'plop' descent."
+      ],
+      nextSteps:[
+        "If PWB is hard to control: add more UE support, adjust surface height, or use sliding-board training if allowed.",
+        "Progress to stand-pivot only when balance and WB monitoring are reliable."
+      ]
+    }
+  },
+  {
+    id:"T3", type:"transfer", wb:"NWB",
+    title:"Sit-to-Stand Transfer with NWB (Walker) + Controlled Return",
+    text:"Perform sit-to-stand from chair with involved limb NWB using a walker. Then return to sit with controlled descent while maintaining NWB.",
+    prompts:[
+      "Demonstrate correct hand sequence (push from chair first—don’t pull on walker).",
+      "Explain how you will keep NWB limb protected during both rise and descent."
+    ],
+    rationale:{
+      why:[
+        "Sit↔stand is a foundational prerequisite for many mobility tasks; NWB requires strong UE + uninvolved LE contribution and careful sequencing.",
+        "Practicing controlled descent is critical because WB violations and falls frequently occur during the return-to-sit phase."
+      ],
+      meaning:[
+        "Inability to stand without loading the involved limb suggests the chosen mobility strategy (walker hop, crutches, or wheelchair) may need to change.",
+        "Poor eccentric control on the uninvolved limb increases fall risk."
+      ],
+      unsafe:[
+        "Toe-tapping/partial loading of NWB limb during rise, stance, or descent.",
+        "Walker tipping (pulling) or loss of balance during transition."
+      ],
+      nextSteps:[
+        "If unsafe: consider elevated seat, armrests, additional assistance, or alternative mobility plan (wheelchair).",
+        "Progress by improving sequencing, then adding a pivot/turn once NWB is consistent."
+      ]
+    }
+  },
+  {
+    id:"T4", type:"transfer", wb:"TTWB",
+    title:"Stand-Pivot Transfer with TTWB + Knee Block (2:1)",
+    text:"Perform a simulated stand-pivot with TTWB where the involved limb is 'unreliable' (pain or weakness). Use 2:1 knee blocking to prevent buckling while maintaining TTWB.",
+    prompts:[
+      "Explain which knee you block and why (mechanics + control).",
+      "Explain why blocking supports safety without replacing patient effort."
+    ],
+    rationale:{
+      why:[
+        "Knee blocking provides mechanical stability when an involved limb may buckle unpredictably, which is especially dangerous under WB restriction conditions.",
+        "2:1 blocking is useful when one limb is specifically unreliable and needs maximal control."
+      ],
+      meaning:[
+        "Need for block implies insufficient knee extensor control/motor coordination to maintain safe stance even with minimal allowed loading.",
+        "Improvement over time supports progression toward less blocking and greater independence."
+      ],
+      unsafe:[
+        "Collapse/buckling despite block; therapist positioned poorly (cannot control trunk/COM).",
+        "WB violation through involved limb used to 'push' into standing."
+      ],
+      nextSteps:[
+        "Reassess strength/pain; consider squat-pivot or alternative transfer if buckling persists.",
+        "Progress: 2:2 → 2:1 → 1:1 → no block as control improves."
+      ]
+    }
+  },
+  {
+    id:"T5", type:"transfer", wb:"PWB",
+    title:"Toilet Transfer Simulation with PWB (Environmental Setup)",
+    text:"Simulate a toilet transfer with PWB: optimize environment (commode height, grab bar use, walker placement) and execute a safe pivot/controlled sit.",
+    prompts:[
+      "Explain how environment reduces WB demand and fall risk.",
+      "State 2 red flags that would stop the transfer."
+    ],
+    rationale:{
+      why:[
+        "Bathroom transfers are high fall-risk due to confined space and multitasking; PWB adds the need to manage loading precisely.",
+        "Environmental optimization (height, handholds) reduces required joint moments and inadvertent overloading."
+      ],
+      meaning:[
+        "If the patient cannot maintain PWB in a simulated environment, real-world toileting likely requires assistance or adaptive equipment.",
+        "Poor sequencing indicates need for task breakdown and repetition."
+      ],
+      unsafe:[
+        "Twisting/pivoting while loading the involved limb, or sitting without reaching back/controlled descent.",
+        "Walker placed too far away or used as primary pull-up device."
+      ],
+      nextSteps:[
+        "Add education: hand placement, clothing management strategy, and pacing.",
+        "Consider raised toilet seat/commode and caregiver training if needed."
+      ]
+    }
+  },
+
+  /* ========================= GAIT (WB + patterns) ========================= */
+  {
+    id:"G1", type:"gait", wb:"NWB",
+    title:"3-Point Gait (NWB) with Walker — Step-To",
+    text:"Perform 3-point gait with a walker for NWB: walker forward → hop-to (uninvolved limb to walker) while keeping involved limb off the ground.",
+    prompts:[
+      "Explain why step-to is preferred before step-through under NWB.",
+      "Explain how you will reduce energy cost and fall risk."
+    ],
+    rationale:{
+      why:[
+        "3-point gait maximizes unloading by keeping the device as the primary support during limb advancement.",
+        "Walker provides maximal stability for NWB compared with crutches/cane in many novice learners."
+      ],
+      meaning:[
+        "Performance reflects UE strength/endurance, balance, and the ability to maintain NWB consistently.",
+        "If hopping is unsafe (fatigue, poor balance), wheelchair-level mobility may be the safer plan."
+      ],
+      unsafe:[
+        "Involved limb touches down for push-off or balance (violates NWB).",
+        "Walker advanced too far causing loss of balance; hopping with poor control."
+      ],
+      nextSteps:[
+        "If stable, progress to short turns and doorway navigation (still NWB).",
+        "If unstable, reassess device selection, assistance level, or consider alternative mobility."
+      ]
+    }
+  },
+  {
+    id:"G2", type:"gait", wb:"TTWB",
+    title:"3-Point Gait (TTWB) with 2 Crutches — Step-To",
+    text:"Perform 3-point step-to gait with TTWB: both crutches forward → TTWB limb to crutches (contact only) → uninvolved limb to crutches.",
+    prompts:[
+      "Explain what TTWB looks like in practice (contact without loading).",
+      "Explain how you guard and where you stand relative to patient."
+    ],
+    rationale:{
+      why:[
+        "3-point step-to reduces stance time on the involved limb and helps maintain minimal loading while still allowing ground contact for balance.",
+        "Crutches can improve maneuverability but require higher balance and coordination than a walker."
+      ],
+      meaning:[
+        "If TTWB is consistently exceeded, the patient may need a walker, more guarding, or alternative mobility.",
+        "Excess trunk lean or speed often predicts WB violations."
+      ],
+      unsafe:[
+        "Stepping through too far, leaning onto TTWB limb, or using TTWB limb for push-off.",
+        "Crutches placed too far laterally/anterior causing instability."
+      ],
+      nextSteps:[
+        "Progress only after WB adherence is consistent: add turning, then mild obstacles.",
+        "Consider gait belt and slower cadence until pattern is automatic."
+      ]
+    }
+  },
+  {
+    id:"G3", type:"gait", wb:"PWB",
+    title:"3-Point Gait (PWB) with Walker — Step-Through (Advanced)",
+    text:"Perform 3-point step-through with PWB: walker forward → involved limb forward (limited load) → uninvolved limb steps through past the involved limb (if safe).",
+    prompts:[
+      "Explain why step-through increases demand and risk of overloading.",
+      "Explain how you would teach/verify PWB without a scale."
+    ],
+    rationale:{
+      why:[
+        "Step-through can improve efficiency once control is sufficient, but it increases dynamic loading demands and requires reliable WB adherence.",
+        "Appropriate as an advanced progression when balance and UE support can control COM shifts."
+      ],
+      meaning:[
+        "Overloading often occurs as the uninvolved limb passes through and COM shifts forward quickly.",
+        "Successful step-through suggests improved timing, balance, and strength."
+      ],
+      unsafe:[
+        "Visible PWB violation (heavy load, knee collapse, grimace with loading) or loss of balance during pass-through.",
+        "Walker 'chasing' (patient walking too close/too fast) causing device instability."
+      ],
+      nextSteps:[
+        "If violations occur, regress to step-to; practice weight-shift drills and pacing.",
+        "When consistent, add turns and variable surfaces under supervision."
+      ]
+    }
+  },
+  {
+    id:"G4", type:"gait", wb:"any",
+    title:"2-Point Gait (Reciprocal) — Pattern Drill",
+    text:"Demonstrate 2-point reciprocal gait: right device + left foot, then left device + right foot. Choose walker (modified), 2 canes, or crutches per scenario.",
+    prompts:[
+      "Explain why 2-point requires more balance than 4-point.",
+      "Explain who is an appropriate candidate for 2-point."
+    ],
+    rationale:{
+      why:[
+        "2-point gait is faster and more functional but requires greater dynamic balance and coordination.",
+        "Often used when mild–moderate balance impairment exists and WB restrictions are not severe."
+      ],
+      meaning:[
+        "Inconsistent timing or wide variability suggests poor motor control or insufficient balance—risk increases during turns and distractions.",
+        "Appropriate device choice depends on stability needs and UE strength."
+      ],
+      unsafe:[
+        "Patient advances foot without paired device support (loss of coordinated support).",
+        "Excessive trunk sway or frequent stops to regain balance."
+      ],
+      nextSteps:[
+        "If unstable, regress to 4-point for stability and then re-attempt 2-point.",
+        "Add turning and obstacle negotiation only after consistent rhythm is achieved."
+      ]
+    }
+  },
+  {
+    id:"G5", type:"gait", wb:"any",
+    title:"4-Point Gait — Maximum Stability Drill",
+    text:"Demonstrate 4-point gait pattern: device → opposite foot → device → opposite foot (a ‘ladder’ pattern).",
+    prompts:[
+      "Explain why it is the most stable but slowest.",
+      "Explain one common error that turns 4-point into 2-point."
+    ],
+    rationale:{
+      why:[
+        "4-point maximizes stability by increasing time in double/triple support and reducing simultaneous limb advancement.",
+        "Useful for significant balance deficits where speed is secondary to safety."
+      ],
+      meaning:[
+        "If still unstable in 4-point, consider a more supportive device (e.g., walker) or increased assistance.",
+        "Improvement can be progressed toward 2-point once rhythm and confidence improve."
+      ],
+      unsafe:[
+        "Stepping too far past the device or letting the device tips drift (narrow support).",
+        "Advancing two points at once unintentionally (reduces stability)."
+      ],
+      nextSteps:[
+        "Progress: shorten step length, tighten sequencing, then consider 2-point if safe.",
+        "Add turns with small steps and frequent re-centering of the device."
+      ]
+    }
+  },
+  {
+    id:"G6", type:"gait", wb:"TTWB",
+    title:"TTWB Compliance Drill — ‘Contact Without Load’",
+    text:"During gait with an appropriate device, practice TTWB compliance: demonstrate foot contact for balance without visible weight acceptance.",
+    prompts:[
+      "Name 2 cues you’ll use (e.g., ‘egg-shell’, ‘paint the floor’).",
+      "Explain what you will watch for as evidence of WB violation."
+    ],
+    rationale:{
+      why:[
+        "TTWB is frequently violated unintentionally; explicit practice improves motor learning and safety.",
+        "Reducing load protects healing tissues while still allowing sensory contact/balance cueing."
+      ],
+      meaning:[
+        "If TTWB cannot be maintained despite cueing, the patient may need a more stable device, slower cadence, or assistance.",
+        "Fatigue increases violations—monitor endurance."
+      ],
+      unsafe:[
+        "Push-off through the TTWB limb, knee flexion under load, audible heavy contact, or trunk lean onto involved side.",
+        "Speeding up, which often converts TTWB into PWB or more."
+      ],
+      nextSteps:[
+        "Regress to shorter distances, more rests, and stronger device support.",
+        "Advance by adding turns only after consistent TTWB is demonstrated on straight path."
+      ]
+    }
+  },
+  {
+    id:"G7", type:"gait", wb:"PWB",
+    title:"PWB ‘Load Management’ Drill — Weight Shift + Step",
+    text:"Practice PWB in standing: controlled lateral weight shift onto involved limb to the allowed level, then step with uninvolved limb (with device support).",
+    prompts:[
+      "Explain why PWB is harder than it sounds (it’s a dosing problem).",
+      "Explain how you would teach ‘not too much’ load."
+    ],
+    rationale:{
+      why:[
+        "PWB requires titrating load—too little may impair functional progress, too much may harm healing tissues.",
+        "Weight-shift drills build awareness before full gait practice."
+      ],
+      meaning:[
+        "Poor ability to modulate load suggests need for more instruction, tactile feedback, slower pace, or equipment (scale training).",
+        "Excessive trunk compensation often indicates inadequate strength or fear."
+      ],
+      unsafe:[
+        "Sudden collapse into the limb, heavy trunk lean, or pain escalation suggesting overload.",
+        "Loss of balance during weight shift."
+      ],
+      nextSteps:[
+        "If available, use scale feedback; otherwise reinforce cues + short bouts.",
+        "Progress from weight shift → step-to gait → step-through only when consistent."
+      ]
+    }
+  },
+  {
+    id:"G8", type:"gait", wb:"any",
+    title:"Turning with Device — Small Steps, No Pivot",
+    text:"Practice turning 90–180° during gait using multiple small steps while maintaining device stability and WB rule (if present).",
+    prompts:[
+      "Explain why turning is a high fall-risk moment.",
+      "Explain where you guard and how you keep COM controlled."
+    ],
+    rationale:{
+      why:[
+        "Turns challenge balance due to changing BOS and COM; device placement and sequencing become more complex.",
+        "Critical for real-world mobility (bathroom, doorways, obstacles)."
+      ],
+      meaning:[
+        "Difficulty suggests limited dynamic balance or poor device management; may require regression to simpler tasks.",
+        "WB violations are common during pivots—explicitly monitor."
+      ],
+      unsafe:[
+        "Pivoting/twisting on involved limb (esp. under restrictions) or letting device tips lift/slide.",
+        "Cross-over steps that narrow BOS excessively."
+      ],
+      nextSteps:[
+        "Practice quarter turns with pauses; then build to continuous turning.",
+        "Add cognitive dual-task only after motor pattern is safe and consistent."
+      ]
+    }
+  },
+  {
+    id:"G9", type:"gait", wb:"any",
+    title:"Stairs with Assistive Device — Step-To Strategy",
+    text:"Practice stair negotiation conceptually (or on a low step per lab policy): step-to with handrail when available; apply ‘up with good, down with bad’.",
+    prompts:[
+      "Explain how WB restriction changes your stair plan.",
+      "Explain clinician guarding position for ascent vs descent."
+    ],
+    rationale:{
+      why:[
+        "Stairs increase joint moments and require precise sequencing; step-to is generally safer than step-through for early training.",
+        "Handrail use reduces balance demand and is often preferred for safety."
+      ],
+      meaning:[
+        "If the patient cannot control eccentric lowering on descent, fall risk is high—consider alternative discharge plan or assistance.",
+        "WB restrictions may contraindicate stairs entirely depending on orders and patient capacity."
+      ],
+      unsafe:[
+        "Incorrect sequence, unstable device placement, or inability to maintain WB restriction on involved limb.",
+        "Rushing or skipping the handrail when needed."
+      ],
+      nextSteps:[
+        "Train single-step first, then a short flight; include rest breaks.",
+        "If unsafe, plan for main-floor living, caregiver assist, or alternative mobility."
+      ]
+    }
+  }
+];
+
+/* ---------- filtering + selection ---------- */
+function getFilteredTasks(){
+  const mode = document.getElementById("modeSel").value;   // either/transfer/gait
+  const wb = document.getElementById("wbSel").value;       // any/TTWB/PWB/NWB
+  const includeStairs = document.getElementById("stairsChk").checked;
+  const includeSTS = document.getElementById("stsChk").checked;
+
+  return tasks.filter(t => {
+    if (mode !== "either" && t.type !== mode) return false;
+    if (wb !== "any" && t.wb !== wb && t.wb !== "any") return false;
+
+    // toggle rules
+    const isStairs = /stair|curb/i.test(t.title + " " + t.text);
+    if (!includeStairs && isStairs) return false;
+
+    const isSTS = /sit-to-stand|sit↔stand|sit-to-stand/i.test(t.title + " " + t.text);
+    if (!includeSTS && isSTS) return false;
+
+    return true;
+  });
+}
+
+let current = null;
+let rationaleVisible = false;
+
+function render(task, idx, poolSize){
+  document.getElementById("taskTitle").textContent = task.title;
+
+  const wbLine = (task.wb === "any") ? "WB: not specified (use clinical judgment)" : wbDefinitions[task.wb];
+  const monitors = (task.wb === "any") ? ["State your assumed WB rule for this drill and justify it."] : monitoringIdeas[task.wb];
+
+  document.getElementById("taskText").innerHTML = `
+    <p><strong>Type:</strong> ${escapeHTML(task.type.toUpperCase())}</p>
+    <p><strong>${escapeHTML(wbLine)}</strong></p>
+    <p><strong>Task:</strong> ${escapeHTML(task.text)}</p>
+    <p><strong>WB monitoring cues:</strong> ${escapeHTML(pick(monitors))}</p>
+    <p><strong>Student requirements:</strong></p>
+  `;
+
+  const ul = document.getElementById("taskPrompts");
+  ul.innerHTML = "";
+  [...universalPrompts, ...(task.prompts||[])].forEach(p => {
+    const li = document.createElement("li");
+    li.textContent = p;
+    ul.appendChild(li);
+  });
+
+  // reset rationale
+  rationaleVisible = false;
+  document.getElementById("rationalePanel").style.display = "none";
+  document.getElementById("btnReveal").textContent = "Reveal Rationale";
+  document.getElementById("rationaleText").innerHTML = "";
+
+  document.getElementById("counter").textContent = `Showing 1 of ${poolSize} eligible tasks • ID: ${task.id}`;
+}
+
+function newTask(){
+  const pool = getFilteredTasks();
+  if (!pool.length){
+    document.getElementById("taskTitle").textContent = "No tasks match your filters.";
+    document.getElementById("taskText").innerHTML = "<p class='meta'>Try changing Mode/WB/toggles.</p>";
+    document.getElementById("taskPrompts").innerHTML = "";
+    document.getElementById("counter").textContent = "";
+    return;
+  }
+  const idx = Math.floor(Math.random()*pool.length);
+  current = { task: pool[idx], idx, poolSize: pool.length };
+  render(current.task, current.idx, current.poolSize);
+}
+
+function toggleRationale(){
+  if (!current) return;
+  const panel = document.getElementById("rationalePanel");
+  const btn = document.getElementById("btnReveal");
+  const rText = document.getElementById("rationaleText");
+
+  if (!rationaleVisible){
+    rText.innerHTML = buildRationaleHTML(current.task.rationale);
+    panel.style.display = "block";
+    btn.textContent = "Hide Rationale";
+    rationaleVisible = true;
+  } else {
+    panel.style.display = "none";
+    btn.textContent = "Reveal Rationale";
+    rationaleVisible = false;
+  }
+}
+
+function currentString(){
+  const title = document.getElementById("taskTitle").textContent.trim();
+  const text = document.getElementById("taskText").innerText.trim();
+  const prompts = Array.from(document.querySelectorAll("#taskPrompts li")).map(li => `- ${li.textContent}`).join("\n");
+  const rationale = rationaleVisible ? document.getElementById("rationalePanel").innerText.trim() : "Rationale: (hidden)";
+  return `${title}\n\n${text}\n\nPrompts:\n${prompts}\n\n${rationale}\n`;
+}
+
+/* ---------- events ---------- */
+document.getElementById("btnNew").addEventListener("click", newTask);
+document.getElementById("btnReveal").addEventListener("click", toggleRationale);
+document.getElementById("btnCopy").addEventListener("click", async () => {
+  try{
+    await navigator.clipboard.writeText(currentString());
+    const b = document.getElementById("btnCopy");
+    b.textContent = "Copied ✓";
+    setTimeout(()=> b.textContent="Copy", 900);
+  } catch(e){
+    alert("Copy failed (clipboard permission). You can manually select and copy the text.");
+  }
+});
+document.getElementById("modeSel").addEventListener("change", newTask);
+document.getElementById("wbSel").addEventListener("change", newTask);
+document.getElementById("stairsChk").addEventListener("change", newTask);
+document.getElementById("stsChk").addEventListener("change", newTask);
+
+/* start */
+newTask();
+</script>
+</body>
+</html>
